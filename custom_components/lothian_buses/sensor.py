@@ -78,6 +78,11 @@ def build_spoken_schedule(
     return f"From {stop_title}, the next departures are: {joined}."
 
 
+def _route_slug(route: str) -> str:
+    """Normalize a route name into its unique_id slug."""
+    return re.sub(r"[^a-z0-9]+", "_", route.strip().lower()).strip("_")
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: LothianConfigEntry,
@@ -92,17 +97,26 @@ async def async_setup_entry(
             LothianUpcomingScheduleSensor(coordinator),
         ]
 
-        known_routes: set[str] = set()
-        for rname in coordinator.subentry.data.get(CONF_ROUTES) or []:
-            clean = str(rname).strip()
-            if clean:
-                known_routes.add(clean)
-        for line in (coordinator.data or {}).get("lines") or []:
-            clean = str(line.get("name") or line.get("id") or "").strip()
-            if clean:
-                known_routes.add(clean)
+        known_by_slug: dict[str, str] = {}
 
-        for route in sorted(known_routes, key=_route_sort_key):
+        def _track_route(
+            raw_route: str, mapping: dict[str, str] = known_by_slug
+        ) -> None:
+            clean = str(raw_route).strip()
+            if not clean:
+                return
+            slug = _route_slug(clean)
+            if slug and slug not in mapping:
+                mapping[slug] = clean
+
+        for rname in coordinator.known_routes:
+            _track_route(rname)
+        for rname in coordinator.subentry.data.get(CONF_ROUTES) or []:
+            _track_route(rname)
+        for line in (coordinator.data or {}).get("lines") or []:
+            _track_route(str(line.get("name") or line.get("id") or ""))
+
+        for route in sorted(known_by_slug.values(), key=_route_sort_key):
             entities.append(LothianRouteScheduleSensor(coordinator, route))
 
         async_add_entities(entities, config_subentry_id=subentry_id)
@@ -112,13 +126,16 @@ async def async_setup_entry(
         def _check_new_routes(
             coord: StopCoordinator = coordinator,
             sub_id: str = subentry_id,
-            seen: set[str] = known_routes,
+            seen_slugs: dict[str, str] = known_by_slug,
         ) -> None:
             new_entities: list[SensorEntity] = []
             for line in (coord.data or {}).get("lines") or []:
                 rname = str(line.get("name") or line.get("id") or "").strip()
-                if rname and rname not in seen:
-                    seen.add(rname)
+                if not rname:
+                    continue
+                slug = _route_slug(rname)
+                if slug and slug not in seen_slugs:
+                    seen_slugs[slug] = rname
                     new_entities.append(LothianRouteScheduleSensor(coord, rname))
             if new_entities:
                 async_add_entities(new_entities, config_subentry_id=sub_id)
@@ -377,15 +394,13 @@ class LothianRouteScheduleSensor(LothianBaseStopSensor):
     def __init__(self, coordinator: StopCoordinator, route: str) -> None:
         super().__init__(coordinator)
         self._route = str(route).strip()
-        slug = re.sub(r"[^a-z0-9]+", "_", self._route.lower()).strip("_")
+        slug = _route_slug(self._route)
         self._attr_unique_id = f"{coordinator.stop_id}_route_{slug}_schedule"
         is_tram = self._route.lower() == "tram"
         self._attr_name = (
             "Tram schedule" if is_tram else f"Route {self._route} schedule"
         )
-        self._attr_icon = "mdi:tram" if is_tram else "mdi:bus-Multiple"
-        if not is_tram:
-            self._attr_icon = "mdi:bus"
+        self._attr_icon = "mdi:tram" if is_tram else "mdi:bus"
 
     @property
     def _route_departures(self) -> list[dict[str, Any]]:

@@ -150,12 +150,28 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+def _subentries_snapshot(
+    entry: LothianConfigEntry,
+) -> dict[str, tuple[str | None, str]]:
+    """Capture stop subentry IDs, unique_ids, and titles to detect structural changes."""
+    return {
+        sid: (sub.unique_id, sub.title)
+        for sid, sub in entry.subentries.items()
+        if sub.subentry_type == SUBENTRY_STOP
+    }
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: LothianConfigEntry) -> bool:
     """Set up Lothian Buses & Edinburgh Trams and one coordinator per stop subentry."""
     session = async_get_clientsession(hass)
     api = LothianApi(session)
     fleet = FleetCache(api=api)
-    runtime = RuntimeData(api=api, fleet=fleet)
+    runtime = RuntimeData(
+        api=api,
+        fleet=fleet,
+        options_snapshot=dict(entry.options),
+        subentries_snapshot=_subentries_snapshot(entry),
+    )
 
     for subentry in entry.subentries.values():
         if subentry.subentry_type != SUBENTRY_STOP:
@@ -171,6 +187,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: LothianConfigEntry) -> b
 
 
 async def _async_reload(hass: HomeAssistant, entry: LothianConfigEntry) -> None:
+    runtime = entry.runtime_data
+    if (
+        dict(entry.options) == runtime.options_snapshot
+        and _subentries_snapshot(entry) == runtime.subentries_snapshot
+    ):
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 

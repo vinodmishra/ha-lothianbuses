@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.1
+
+### Fixed
+- Prevent per-route schedule sensors (such as dynamically discovered routes not present in the original stop subentry snapshot) from becoming `unavailable` after overnight Home Assistant restarts when the live departure board is empty.
+- Recover previously registered `Route X schedule` sensors from the Home Assistant entity registry on startup, union bundled and configured routes, and persist newly discovered routes back into the stop subentry.
+- Retain unexpired post-midnight (`00:00`–`03:59`) departures when `lothianapi.com` briefly drops previous-operating-day trips right after midnight, and tolerate brief transient API poll errors without marking sensors `unavailable`.
+- Enriched bundled `stops.json` with 1,617 daytime route mappings across 1,285 stops.
+
 ## 0.1.0
 
 ### Added
